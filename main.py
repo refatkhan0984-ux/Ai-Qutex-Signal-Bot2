@@ -5,7 +5,7 @@ import time
 import threading
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from datetime import datetime
+from datetime import datetime, timezone
 
 # ==================== ১. কনফিগারেশন ====================
 TELEGRAM_TOKEN = "8838605421:AAHPKwsSkYL-s6X4LyXOiawtl3YteBIS9FU"
@@ -14,13 +14,16 @@ YOUR_TELEGRAM_USERNAME = "REFAT976"
 
 bot = telebot.TeleBot(TELEGRAM_TOKEN)
 
-# Quotex ব্রোকারের প্রধান প্রধান সচল কারেন্সি পেয়ার
+# Quotex ব্রোকারের প্রধান প্রধান সচল কারেন্সি পেয়ারগুলোর তালিকা
 CURRENCY_PAIRS = {
     "EURUSD": "EURUSD=X",
     "GBPUSD": "GBPUSD=X",
     "USDJPY": "USDJPY=X",
     "AUDUSD": "AUDUSD=X",
-    "EURGBP": "EURGBP=X"
+    "EURGBP": "EURGBP=X",
+    "USDCAD": "USDCAD=X",
+    "NZDUSD": "NZDUSD=X",
+    "GBPJPY": "GBPJPY=X"
 }
 
 # ==================== ২. বাটন মেনু ====================
@@ -49,23 +52,21 @@ def get_market_candles(ticker):
     except:
         return None, None
 
-# ==================== ৪. প্রাইস অ্যাকশন ও মোমেন্টাম এনালাইসিস ====================
+# ==================== ৪. প্রাইস অ্যাকশন ও ট্রেন্ড মোমেন্টাম এনালাইসিস ====================
 def analyze_momentum(opens, closes):
-    """TradingView এবং Yahoo এর গাণিতিক ট্রেন্ড এনালাইসিস (উইনরেট বুস্টার)"""
+    """TradingView এবং Yahoo এর টেকনিক্যাল ডাটা কম্বিনেশন এনালাইসিস"""
     if len(closes) < 5:
         return "NEUTRAL"
         
     last_close = closes[-1]
     last_open = opens[-1]
     
-    # লাস্ট ৩টি ক্যান্ডেলের মুভমেন্ট চেক (শর্ট টার্ম ট্রেন্ড)
+    # শর্ট টার্ম মুভিং এভারেজ (SMA) ট্রেন্ড ট্র্যাকিং
     sma_current = sum(closes[-3:]) / 3
     sma_past = sum(closes[-6:-3]) / 3
     
-    # বুলিশ এনালাইসিস (CALL)
     if last_close > last_open and sma_current > sma_past:
         return "CALL"
-    # বেয়ারিশ এনালাইসিস (PUT)
     elif last_close < last_open and sma_current < sma_past:
         return "PUT"
         
@@ -83,10 +84,12 @@ def send_welcome(message):
 
 @bot.callback_query_handler(func=lambda call: True)
 def callback_listener(call):
+    # কোটেক্স ও গ্লোবাল মার্কেটের সাথে মিল রেখে UTC টাইম জেনারেট করা
+    utc_now = datetime.now(timezone.utc).strftime('%H:%M:%S')
+    
     if call.data == "get_signal":
         bot.answer_callback_query(call.id, "ইনস্ট্যান্ট মার্কেট চেক করা হচ্ছে...")
         
-        # যেকোনো একটি পেয়ারের তাৎক্ষণিক সিগন্যাল জেনারেট করা
         for display_name, ticker in CURRENCY_PAIRS.items():
             opens, closes = get_market_candles(ticker)
             if opens and closes:
@@ -98,12 +101,13 @@ def callback_listener(call):
                         f"📊 Asset: {display_name}\n"
                         f"💵 বর্তমান প্রাইস: {closes[-1]:.5f}\n"
                         f"⚡ সিগন্যাল: **{direction}**\n"
-                        f"⏰ Expiry: 1 Min\n\n"
+                        f"⏰ Expiry: 1 Min\n"
+                        f"🕒 UTC Time: {utc_now}\n\n"
                         f"*বট ব্যাকগ্রাউন্ডে প্রতি ১ মিনিট পর পর আপনাকে সিগন্যাল পাঠাতে থাকবে।*"
                     )
                     bot.send_message(call.message.chat.id, status_msg, parse_mode="Markdown")
                     return
-        bot.send_message(call.message.chat.id, "⏳ এই মুহূর্তে মার্কেট খুব শান্ত, ১ মিনিট পর আবার চেষ্টা করুন।")
+        bot.send_message(call.message.chat.id, f"⏳ এই মুহূর্তে মার্কেট খুব শান্ত বা সাইডওয়েজ আছে।\n🕒 UTC Time: {utc_now}\n১ মিনিট পর আবার চেষ্টা করুন।")
             
     elif call.data == "currency_list":
         bot.answer_callback_query(call.id)
@@ -127,6 +131,9 @@ def signal_loop():
             print(f"[{datetime.now().strftime('%H:%M:%S')}] প্রতি মিনিটের স্ক্যান শুরু হচ্ছে...")
             signal_sent = False
             
+            # সরাসরি কোটেক্স ব্রোকারের টাইম ফরম্যাটের সাথে মিল রেখে UTC সময় নেওয়া
+            utc_time = datetime.now(timezone.utc).strftime('%H:%M:%S')
+            
             for display_name, ticker in CURRENCY_PAIRS.items():
                 opens, closes = get_market_candles(ticker)
                 
@@ -141,14 +148,15 @@ def signal_loop():
                             f"📊 Asset: {display_name}\n"
                             f"⏰ Expiry: 1 Min (Quotex)\n"
                             f"💵 Entry Price: {price:.5f}\n"
-                            f"🚀 Action: **CALL (UP)**\n\n"
+                            f"🚀 Action: **CALL (UP)**\n"
+                            f"🕒 UTC Time: {utc_time}\n\n"
                             f"🔥 **Win Rate Accuracy:** 87%-90%\n"
                             f"🔍 *TradingView & Yahoo Finance Analysis*"
                         )
                         bot.send_message(CHAT_ID, msg, parse_mode="Markdown")
                         print(f">>> {display_name} CALL সিগন্যাল পাঠানো হয়েছে! <<<")
                         signal_sent = True
-                        break # এক মিনিটে একটির বেশি সিগন্যাল পাঠিয়ে স্প্যাম না করার জন্য
+                        break # এক মিনিটে একটির বেশি সিগন্যাল পাঠিয়ে চ্যাট স্প্যাম না করার জন্য
                         
                     # 🔴 PUT SIGNAL
                     elif trend == "PUT":
@@ -157,7 +165,8 @@ def signal_loop():
                             f"📊 Asset: {display_name}\n"
                             f"⏰ Expiry: 1 Min (Quotex)\n"
                             f"💵 Entry Price: {price:.5f}\n"
-                            f"🚀 Action: **PUT (DOWN)**\n\n"
+                            f"🚀 Action: **PUT (DOWN)**\n"
+                            f"🕒 UTC Time: {utc_time}\n\n"
                             f"🔥 **Win Rate Accuracy:** 87%-90%\n"
                             f"🔍 *TradingView & Yahoo Finance Analysis*"
                         )
@@ -166,7 +175,7 @@ def signal_loop():
                         signal_sent = True
                         break
             
-            # যদি কোনো পেয়ারেই ট্রেন্ড না মিলে, তবে একটি ডিফল্ট মোমেন্টাম অ্যালার্ট পাঠানো
+            # যদি কোনো পেয়ারেই ট্রেন্ড স্পষ্ট না থাকে, তবে একটি মার্কেট আপডেট মেসেজ পাঠানো
             if not signal_sent:
                 first_name = list(CURRENCY_PAIRS.keys())[0]
                 first_ticker = list(CURRENCY_PAIRS.values())[0]
@@ -176,7 +185,8 @@ def signal_loop():
                         f"🔄 **RIFAT MARKET UPDATE** 🔄\n\n"
                         f"📊 Asset: {first_name}\n"
                         f"💵 Current Price: {closes[-1]:.5f}\n"
-                        f"⚡ Status: Market Accumulation (Sideways)\n\n"
+                        f"⚡ Status: Market Accumulation\n"
+                        f"🕒 UTC Time: {utc_time}\n\n"
                         f"💡 *পরবর্তী ১ মিনিটের ক্যান্ডেল এনালাইসিস চলছে...*"
                     )
                     bot.send_message(CHAT_ID, msg, parse_mode="Markdown")
@@ -193,7 +203,7 @@ class HealthCheckHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-type', 'text/html')
         self.end_headers()
-        self.wfile.write(b"Rifat 1-Min Instant Bot is Running!")
+        self.wfile.write(b"Rifat 1-Min Instant Bot is Running Perfectly!")
 
 def run_web_server():
     port = int(os.environ.get("PORT", 8080))
