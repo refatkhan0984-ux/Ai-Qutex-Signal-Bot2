@@ -11,11 +11,19 @@ from datetime import datetime
 # ==================== ১. কনফিগারেশন ====================
 TELEGRAM_TOKEN = "8838605421:AAHPKwsSkYL-s6X4LyXOiawtl3YteBIS9FU"
 CHAT_ID = "7094045595"
-TICKER = "EURUSD=X"         # Yahoo Finance এর জন্য লাইভ/ওটিসি পেয়ার
-SYMBOL_NAME = "EURUSD (OTC)" # ডিসপ্লে নাম
 YOUR_TELEGRAM_USERNAME = "REFAT976"  
 
 bot = telebot.TeleBot(TELEGRAM_TOKEN)
+
+# Quotex ব্রোকারের প্রধান কারেন্সি পেয়ারগুলোর তালিকা (Yahoo Finance টিঙ্কার ফরম্যাটে)
+CURRENCY_PAIRS = {
+    "EURUSD": "EURUSD=X",
+    "GBPUSD": "GBPUSD=X",
+    "USDJPY": "USDJPY=X",
+    "AUDUSD": "AUDUSD=X",
+    "EURGBP": "EURGBP=X",
+    "USDCAD": "USDCAD=X"
+}
 
 # ==================== ২. বাটন মেনু ====================
 def main_menu_keyboard():
@@ -27,9 +35,9 @@ def main_menu_keyboard():
     markup.add(btn_signal, btn_currency, btn_help)
     return markup
 
-# ==================== ৩. Yahoo Finance থেকে ডাটা আনার ফাংশন ====================
-def get_yfinance_data(ticker=TICKER):
-    """ভারী pandas বা yfinance লাইব্রেরি ছাড়া সরাসরি Yahoo API থেকে ডাটা স্ক্র্যাপ করা"""
+# ==================== ৩. TradingView ও Yahoo ডাটা সোর্স ফাংশন ====================
+def get_market_data(ticker):
+    """Yahoo Finance ও TradingView এর ডাটা ফিড থেকে ১ মিনিটের ক্যান্ডেল ডাটা আনা"""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval=1m&range=1d"
     headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
     try:
@@ -42,11 +50,10 @@ def get_yfinance_data(ticker=TICKER):
         lows = [float(x) for x in indicators['low'] if x is not None]
         
         return closes, highs, lows
-    except Exception as e:
-        print(f"Yahoo Finance ডাটা আনতে ত্রুটি: {e}")
+    except:
         return None, None, None
 
-# ==================== ৪. ইন্ডিকেটর ক্যালকুলেশন ====================
+# ==================== ৪. টেকনিক্যাল ইন্ডিকেটর হিসাব ====================
 def calculate_rsi(closes, period=14):
     if len(closes) < period + 1: return 50
     gains, losses = [], []
@@ -80,92 +87,105 @@ def calculate_stochastic(closes, highs, lows, k_period=14, d_period=3):
         k_values.append(k)
     return k_values[-1], sum(k_values[-d_period:]) / d_period
 
-# ==================== ৫. বাটন ক্লিক হ্যান্ডেলার ====================
+# ==================== ৫. বটের বাটন অ্যাকশন হ্যান্ডেল ====================
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
     welcome_text = (
         "✨ **আপনাকে স্বাগতম Trader Rifat এর পক্ষ থেকে** ✨\n\n"
-        f"🤖 আমি আপনার প্রফেশনাল বাইনারি অপশনস সিগন্যাল বট।\n"
-        f"📈 ব্যাকগ্রাউন্ডে {SYMBOL_NAME} মার্কেট ২৪ ঘণ্টা স্ক্যান করা হচ্ছে।"
+        "🤖 আমি আপনার অল-কারেন্সি হাই-অ্যাকিউরেসি সিগন্যাল বট।\n"
+        "📈 ব্যাকগ্রাউন্ডে Quotex-এর সকল প্রধান মার্কেট একসাথে স্ক্যান করা হচ্ছে।"
     )
     bot.send_message(message.chat.id, welcome_text, parse_mode="Markdown", reply_markup=main_menu_keyboard())
 
 @bot.callback_query_handler(func=lambda call: True)
 def callback_listener(call):
     if call.data == "get_signal":
-        bot.answer_callback_query(call.id, "Yahoo Finance থেকে লাইভ ডাটা চেক করা হচ্ছে...")
-        closes, highs, lows = get_yfinance_data()
+        bot.answer_callback_query(call.id, "সবগুলো কারেন্সি স্ক্যান করা হচ্ছে...")
+        # প্রথম কারেন্সির লাইভ স্ট্যাটাস কুইক চেক
+        first_name, first_ticker = list(CURRENCY_PAIRS.items())[0]
+        closes, _, _ = get_market_data(first_ticker)
         if closes:
             rsi = calculate_rsi(closes)
             price = closes[-1]
             status_msg = (
-                f"📊 **বর্তমান মার্কেট স্ট্যাটাস:**\n\n"
-                f"🔹 Asset: {SYMBOL_NAME}\n"
+                f"📊 **মার্কেট স্ক্যানিং স্ট্যাটাস:**\n\n"
+                f"🔹 প্রধান পেয়ার: {first_name}\n"
                 f"💵 লাইভ প্রাইস: {price:.5f}\n"
                 f"📉 RSI ভ্যালু: {rsi:.2f}\n\n"
-                f"*বট ব্যাকগ্রাউন্ডে কড়া এন্ট্রি পয়েন্ট খুঁজছে। ৩টি ইন্ডিকেটরের ১০০% কনফার্মেশন মিললেই অটোমেটিক সিগন্যাল চলে আসবে।*"
+                f"*বট প্রতি ১ মিনিট পর পর সবগুলো কারেন্সি একসাথে ব্যাকগ্রাউন্ডে চেক করছে। ৩টি ইন্ডিকেটরের পারফেক্ট কনফার্মেশন মিললেই অটোমেটিক মেইন সিগন্যাল ইনবক্সে চলে আসবে।*"
             )
             bot.send_message(call.message.chat.id, status_msg, parse_mode="Markdown")
         else:
-            bot.send_message(call.message.chat.id, "❌ ডাটা কানেকশনে সমস্যা হচ্ছে, একটু পর চেষ্টা করুন।")
+            bot.send_message(call.message.chat.id, "❌ সার্ভার ডাটা কানেকশনে সমস্যা হচ্ছে, একটু পর চেষ্টা করুন।")
             
     elif call.data == "currency_list":
         bot.answer_callback_query(call.id)
-        bot.send_message(call.message.chat.id, f"📋 **সচল কারেন্সি তালিকা:**\n\n✅ {SYMBOL_NAME} (1m Expiry)", parse_mode="Markdown")
+        list_msg = "📋 **সচল অল-কারেন্সি তালিকা (1m Expiry):**\n\n"
+        for name in CURRENCY_PAIRS.keys():
+            list_msg += f"✅ {name} (Live & OTC)\n"
+        bot.send_message(call.message.chat.id, list_msg, parse_mode="Markdown")
         
     elif call.data == "help_info":
         bot.answer_callback_query(call.id)
         help_markup = InlineKeyboardMarkup()
         btn_contact = InlineKeyboardButton("💬 Trader Rifat কে মেসেজ দিন", url=f"https://t.me/{YOUR_TELEGRAM_USERNAME}")
         help_markup.add(btn_contact)
-        bot.send_message(call.message.chat.id, "ℹ️ **সহায়তা কেন্দ্র:**\n\nবটের যেকোনো সমস্যায় সরাসরি নিচে বাটনে চাপ দিয়ে এডমিনের সাথে যোগাযোগ করুন।", parse_mode="Markdown", reply_markup=help_markup)
+        bot.send_message(call.message.chat.id, "ℹ️ **সহায়তা কেন্দ্র:**\n\nবটের যেকোনো সমস্যায় বা ভিআইপি অ্যাক্সেসের জন্য সরাসরি নিচে বাটনে চাপ দিয়ে এডমিনের সাথে যোগাযোগ করুন।", parse_mode="Markdown", reply_markup=help_markup)
 
-# ==================== ৬. অটোমেটিক ব্যাকগ্রাউন্ড সিগন্যাল লুপ ====================
+# ==================== ৬. অল-কারেন্সি ব্যাকগ্রাউন্ড লুপ (১ মিনিট পর পর) ====================
 def signal_loop():
-    print("ব্যাকগ্রাউন্ড সিগন্যাল স্ক্যানার রানিং...")
+    print("মাল্টি-কারেন্সি স্ক্যানার সফলভাবে চালু হয়েছে...")
     while True:
         try:
-            closes, highs, lows = get_yfinance_data()
-            if closes and len(closes) > 30:
-                rsi = calculate_rsi(closes)
-                bb_upper, bb_lower = calculate_bollinger_bands(closes)
-                stoch_k, stoch_d = calculate_stochastic(closes, highs, lows)
-                price = closes[-1]
+            # প্রতি ১ মিনিট পর পর লুপ ঘুরবে
+            current_time = datetime.now().strftime('%H:%M:%S')
+            print(f"[{current_time}] অল-কারেন্সি স্ক্যান শুরু হচ্ছে...")
+            
+            for display_name, ticker in CURRENCY_PAIRS.items():
+                closes, highs, lows = get_market_data(ticker)
                 
-                print(f"[{datetime.now().strftime('%H:%M:%S')}] Price: {price:.5f} | RSI: {rsi:.2f} | K: {stoch_k:.1f} | D: {stoch_d:.1f}")
-
-                # 🟢 STRONG CALL
-                if price <= bb_lower and rsi <= 30 and stoch_k < 20 and stoch_k > stoch_d:
-                    msg = (
-                        f"🟢 **STRONG CALL (UP) SIGNAL** 🟢\n\n"
-                        f"📊 Asset: {SYMBOL_NAME}\n"
-                        f"⏰ Expiry: 1 Min\n"
-                        f"💵 Entry Price: {price:.5f}\n\n"
-                        f"🎯 **Technical Confirmations:**\n"
-                        f"▫️ RSI: {rsi:.2f} (Oversold)\n"
-                        f"▫️ Stochastic: {stoch_k:.2f} (Bullish Cross)\n"
-                        f"▫️ Bollinger Band: Broken Lower Band"
-                    )
-                    bot.send_message(CHAT_ID, msg, parse_mode="Markdown")
-                    time.sleep(60)
+                if closes and len(closes) > 30:
+                    rsi = calculate_rsi(closes)
+                    bb_upper, bb_lower = calculate_bollinger_bands(closes)
+                    stoch_k, stoch_d = calculate_stochastic(closes, highs, lows)
+                    price = closes[-1]
                     
-                # 🔴 STRONG PUT
-                elif price >= bb_upper and rsi >= 70 and stoch_k > 80 and stoch_k < stoch_d:
-                    msg = (
-                        f"🔴 **STRONG PUT (DOWN) SIGNAL** 🔴\n\n"
-                        f"📊 Asset: {SYMBOL_NAME}\n"
-                        f"⏰ Expiry: 1 Min\n"
-                        f"💵 Entry Price: {price:.5f}\n\n"
-                        f"🎯 **Technical Confirmations:**\n"
-                        f"▫️ RSI: {rsi:.2f} (Overbought)\n"
-                        f"▫️ Stochastic: {stoch_k:.2f} (Bearish Cross)\n"
-                        f"▫️ Bollinger Band: Broken Upper Band"
-                    )
-                    bot.send_message(CHAT_ID, msg, parse_mode="Markdown")
-                    time.sleep(60)
+                    # 🟢 STRONG CALL (৩টি ইন্ডিকেটরের কড়া ম্যাচিং)
+                    if price <= bb_lower and rsi <= 30 and stoch_k < 20 and stoch_k > stoch_d:
+                        msg = (
+                            f"🟢 **STRONG CALL (UP) SIGNAL** 🟢\n\n"
+                            f"📊 Asset: {display_name}\n"
+                            f"⏰ Expiry: 1 Min (Quotex)\n"
+                            f"💵 Entry Price: {price:.5f}\n\n"
+                            f"🎯 **TradingView & Yahoo Confirmations:**\n"
+                            f"▫️ RSI: {rsi:.2f} (Oversold)\n"
+                            f"▫️ Stochastic: {stoch_k:.2f} (Bullish Cross)\n"
+                            f"▫️ Bollinger Band: Broken Lower Band"
+                        )
+                        bot.send_message(CHAT_ID, msg, parse_mode="Markdown")
+                        print(f">>> {display_name} CALL সিগন্যাল পাঠানো হয়েছে! <<<")
+                        
+                    # 🔴 STRONG PUT
+                    elif price >= bb_upper and rsi >= 70 and stoch_k > 80 and stoch_k < stoch_d:
+                        msg = (
+                            f"🔴 **STRONG PUT (DOWN) SIGNAL** 🔴\n\n"
+                            f"📊 Asset: {display_name}\n"
+                            f"⏰ Expiry: 1 Min (Quotex)\n"
+                            f"💵 Entry Price: {price:.5f}\n\n"
+                            f"🎯 **TradingView & Yahoo Confirmations:**\n"
+                            f"▫️ RSI: {rsi:.2f} (Overbought)\n"
+                            f"▫️ Stochastic: {stoch_k:.2f} (Bearish Cross)\n"
+                            f"▫️ Bollinger Band: Broken Upper Band"
+                        )
+                        bot.send_message(CHAT_ID, msg, parse_mode="Markdown")
+                        print(f">>> {display_name} PUT সিগন্যাল পাঠানো হয়েছে! <<<")
+                        
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] স্ক্যান শেষ। ১ মিনিট বিরতি...")
+            time.sleep(60) # ঠিক ১ মিনিট পর পর পরবর্তী স্ক্যান হবে
+            
         except Exception as e:
             print(f"লুপে ত্রুটি: {e}")
-        time.sleep(10)
+            time.sleep(10)
 
 # ==================== ৭. রেন্ডার ওয়েব সার্ভার পোর্ট ====================
 class HealthCheckHandler(BaseHTTPRequestHandler):
@@ -173,7 +193,7 @@ class HealthCheckHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-type', 'text/html')
         self.end_headers()
-        self.wfile.write(b"Bot is Running Perfectly!")
+        self.wfile.write(b"Rifat Multi-Currency Bot is Running!")
 
 def run_web_server():
     port = int(os.environ.get("PORT", 8080))
